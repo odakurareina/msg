@@ -296,7 +296,11 @@ impl<'b, C: SHNClient> Saver<'b, C> {
                 .max()
                 .unwrap();
             if next_date <= &fromdate {
-                return Err("timeline did not advance".into());
+                // The API may repeat the boundary record because
+                // `updated_from` is inclusive. The current page has already
+                // been processed, so finish this member instead of failing
+                // the whole service.
+                break;
             }
             fromdate = next_date.clone();
             id_dates = self.id_dates(&member_dir_buf);
