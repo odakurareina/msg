@@ -3,6 +3,42 @@ set -euo pipefail
 
 ROOT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 TARGET="${TARGET:-x86_64-pc-windows-msvc}"
+VERSION_OVERRIDE=""
+
+usage() {
+    cat <<'EOF'
+Usage: build-windows.sh [-v VERSION] [-t TARGET]
+
+Options:
+  -v, --version VERSION  Override the version used in the output filename
+  -t, --target TARGET    Override the Rust compilation target
+  -h, --help             Show this help
+EOF
+}
+
+while [[ $# -gt 0 ]]; do
+    case "$1" in
+        -v|--version)
+            [[ $# -ge 2 ]] || { echo "error: $1 requires a version" >&2; usage >&2; exit 2; }
+            VERSION_OVERRIDE="$2"
+            shift 2
+            ;;
+        -t|--target)
+            [[ $# -ge 2 ]] || { echo "error: $1 requires a target" >&2; usage >&2; exit 2; }
+            TARGET="$2"
+            shift 2
+            ;;
+        -h|--help)
+            usage
+            exit 0
+            ;;
+        *)
+            echo "error: unknown argument: $1" >&2
+            usage >&2
+            exit 2
+            ;;
+    esac
+done
 
 cd "$ROOT_DIR"
 
@@ -38,7 +74,7 @@ done
 echo "Building colmsg for $TARGET..."
 cargo xwin build --locked --release --target "$TARGET"
 
-VERSION="$(sed -n 's/^version = "\([^"]*\)"/\1/p' Cargo.toml | head -n1)"
+VERSION="${VERSION_OVERRIDE:-$(sed -n 's/^version = "\([^"]*\)"/\1/p' Cargo.toml | head -n1)}"
 OUTPUT_DIR="$ROOT_DIR/dist"
 OUTPUT="$OUTPUT_DIR/colmsg-v${VERSION}-${TARGET}.exe"
 mkdir -p "$OUTPUT_DIR"
