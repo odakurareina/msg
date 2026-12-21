@@ -7,7 +7,7 @@ use std::sync::{
 };
 use std::thread;
 
-use chrono::NaiveDateTime;
+use chrono::{Duration, NaiveDateTime};
 use rayon::prelude::*;
 use regex::Regex;
 use walkdir::{DirEntry, WalkDir};
@@ -254,12 +254,16 @@ impl<'b, C: SHNClient> Saver<'b, C> {
                 &count.to_string(),
             )?;
 
-            let message_length = timeline.messages.len();
+            // The API can return a page containing outgoing letters instead of
+            // messages. This happens frequently for accounts that have sent a
+            // large number of letters. Count both collections for pagination,
+            // while only saving entries from `messages`.
+            let item_length = timeline.messages.len() + timeline.letters.len();
 
             // updated_atの値を基準にメッセージを取得している
             // 取得したメッセージのupdated_atがすべて同じだと基準が判明しない
             // 最新のメッセージまで取得出来たか、異なるupdated_atの値が現れるまでメッセージ取得数を増やしてメッセージ取得を施行する
-            if message_length >= count && self.are_all_updated_at_same(&timeline) {
+            if item_length >= count && self.are_all_updated_at_same(&timeline) {
                 count += http::timeline::DEFAULT_COUNT;
                 continue;
             }
@@ -277,7 +281,10 @@ impl<'b, C: SHNClient> Saver<'b, C> {
             }
 
             // 最新のメッセージまで保存し終わったら終了する
-            if message_length < count {
+            // A non-empty letters page must still advance the cursor. Breaking
+            // here would make all later member messages invisible after many
+            // outgoing letters were sent.
+            if item_length < count && timeline.letters.is_empty() {
                 break;
             };
             // 保存対象外のメッセージだけのページでも取得位置を進める。
@@ -285,6 +292,7 @@ impl<'b, C: SHNClient> Saver<'b, C> {
                 .messages
                 .iter()
                 .map(|message| &message.updated_at)
+                .chain(timeline.letters.iter().map(|letter| &letter.updated_at))
                 .max()
                 .unwrap();
             if next_date <= &fromdate {
@@ -428,17 +436,32 @@ impl<'b, C: SHNClient> Saver<'b, C> {
         if id_dates.is_empty() {
             return Ok(String::from("2000-01-01T09:00:00Z"));
         }
-        let date = id_dates.last().unwrap().clone().date;
-        let date = NaiveDateTime::parse_from_str(&date, "%Y%m%d%H%M%S");
-        Ok(date?.format("%Y-%m-%dT%H:%M:%SZ").to_string())
+        // Message IDs are usually increasing, but they are not the sync cursor.
+        // Use the newest timestamp found on disk instead of the last ID, then
+        // overlap by one second because the API's updated_from boundary is
+        // inclusive and a message can be updated while a sync is running.
+        let latest = id_dates
+            .iter()
+            .filter_map(|id_date| {
+                NaiveDateTime::parse_from_str(&id_date.date, "%Y%m%d%H%M%S").ok()
+            })
+            .max()
+            .ok_or_else(|| Error::Msg("no valid message timestamp found".to_owned()))?
+            - Duration::seconds(1);
+        Ok(latest.format("%Y-%m-%dT%H:%M:%SZ").to_string())
     }
 
     fn are_all_updated_at_same(&self, timeline: &Timeline) -> bool {
-        let first_updated_at = &timeline.messages[0].updated_at;
-        timeline
+        let mut updated_at = timeline
             .messages
             .iter()
-            .all(|message| &message.updated_at == first_updated_at)
+            .map(|message| &message.updated_at)
+            .chain(timeline.letters.iter().map(|letter| &letter.updated_at));
+        let first_updated_at = match updated_at.next() {
+            Some(updated_at) => updated_at,
+            None => return false,
+        };
+        updated_at.all(|updated_at| updated_at == first_updated_at)
     }
 }
 
