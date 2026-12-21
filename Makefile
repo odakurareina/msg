@@ -1,6 +1,9 @@
 CONTAINER_NAME=swagger-api-kh
 
-.PHONY: build-release smoke-release fmt fmt-check test test-all-features coverage
+.PHONY: build-release build-windows smoke-release fmt fmt-check test test-all-features coverage
+
+build-windows:
+	bash scripts/build-windows.sh
 
 ifeq ($(shell uname),Linux)
   OPEN=xdg-open
